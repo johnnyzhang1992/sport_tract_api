@@ -286,3 +286,64 @@ export async function werunDayList(
     hasMore: page * pageSize < total,
   };
 }
+
+/* ==========================================================================
+ * 步数月历（2026-11-28）：某个月每天走了多少步，给「步数统计页」的日历格用
+ * ========================================================================== */
+
+export interface WerunMonthCalendar {
+  year: number;
+  month: number; // 1-12
+  /** 只含有记录的日期（升序）；没记录的天不占位，前端按月历补空格 */
+  days: Array<{ date: string; step: number }>;
+  /** 当月合计步数 */
+  totalStep: number;
+  /** 当月有记录的天数 */
+  activeDays: number;
+  /** 当月单日最高步数（0 = 无记录） */
+  bestStep: number;
+}
+
+/**
+ * 某月的每日步数。
+ *
+ * 口径：
+ * - 月份按东八区自然月，`date` 是 YYYY-MM-DD 字符串，字典序即时间序，直接区间比较；
+ * - 只返回**有记录**的天：微信步数只在用户打开小程序时同步，没打开就没有那天，
+ *   返回 0 会让前端分不清「那天真的走了 0 步」和「那天没同步」；
+ * - 年度范围 2000-2100 兜底，防 `new Date(Date.UTC(999999, ...))` 这类畸形入参。
+ */
+export async function werunMonthCalendar(
+  userId: string,
+  year: number,
+  month: number,
+): Promise<WerunMonthCalendar> {
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    throw new AppError(400, '年份超出范围（2000-2100）');
+  }
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    throw new AppError(400, '月份需在 1-12 之间');
+  }
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate(); // 下月第 0 天 = 本月最后一天
+  const startDate = `${year}-${pad2(month)}-01`;
+  const endDate = `${year}-${pad2(month)}-${pad2(lastDay)}`;
+
+  const rows = await WerunDayModel.find({
+    userId: new Types.ObjectId(userId),
+    date: { $gte: startDate, $lte: endDate },
+  })
+    .select({ date: 1, step: 1 })
+    .sort({ date: 1 })
+    .lean();
+
+  const days = rows.map((r) => ({ date: String(r.date), step: Number(r.step) || 0 }));
+  return {
+    year,
+    month,
+    days,
+    totalStep: days.reduce((s, d) => s + d.step, 0),
+    activeDays: days.length,
+    bestStep: days.reduce((m, d) => (d.step > m ? d.step : m), 0),
+  };
+}

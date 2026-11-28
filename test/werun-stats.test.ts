@@ -193,3 +193,33 @@ test('WS-7 深翻页闸门：skip 超上限直接 400（range=all 的 total 会�
   assert.match(deep.json().message, /翻页过深/);
   assert.match(deep.json().message, /5000/);
 });
+
+test('WS-8 月历：某月每天步数 / 月合计 / 活跃天数；无记录的天不返回', async () => {
+  // 固定月份（而不是相对今天），日历按 year+month 取窗口
+  await seed('2026-03-05', 8000);
+  await seed('2026-03-17', 12000);
+
+  const res = await get('/calendar?year=2026&month=3');
+  assert.equal(res.statusCode, 200, res.body);
+  const d = res.json().data;
+  assert.equal(d.year, 2026);
+  assert.equal(d.month, 3);
+  const map = Object.fromEntries((d.days as DayItem[]).map((x) => [x.date, x.step]));
+  assert.equal(map['2026-03-05'], 8000);
+  assert.equal(map['2026-03-17'], 12000);
+  assert.equal(d.activeDays, 2, '只有有记录的两天');
+  assert.equal(d.totalStep, 20000);
+  assert.equal(d.bestStep, 12000);
+  // 关键口径：没同步的天不返回 0，前端才分得清「真走 0 步」和「没同步」
+  assert.equal(map['2026-03-06'], undefined);
+});
+
+test('WS-9 月历参数与鉴权：月份/年份越界 400，缺参 400，未登录 401', async () => {
+  assert.equal((await get('/calendar?year=2026&month=13')).statusCode, 400);
+  assert.equal((await get('/calendar?year=2026&month=0')).statusCode, 400);
+  assert.equal((await get('/calendar?year=1999&month=1')).statusCode, 400);
+  assert.equal((await get('/calendar?month=3')).statusCode, 400);
+
+  const noAuth = await get('/calendar?year=2026&month=3', null);
+  assert.equal(noAuth.statusCode, 401);
+});

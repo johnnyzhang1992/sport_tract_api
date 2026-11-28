@@ -5,7 +5,7 @@ import { WerunDayModel } from '../models/werun-day.model.js';
 import { code2Session } from '../services/wechat.js';
 import { assertWatermarkTrustworthy, decryptWeRunData, sanitizeStepInfoList } from '../services/werun.js';
 import { werunBoard, werunBoardProvinces } from '../services/werun-board.js';
-import { WERUN_STATS_RANGES, werunStats, werunDayList, type WerunStatsRange } from '../services/werun-stats.js';
+import { WERUN_STATS_RANGES, werunStats, werunDayList, werunMonthCalendar, type WerunStatsRange } from '../services/werun-stats.js';
 import { exportWerunCsv } from '../services/werun-export.js';
 import { werunReport } from '../services/werun-report.js';
 import { assertExportRate, contentDisposition, exportStamp, EXPORT_CSV_MAX_ROWS } from '../services/export.js';
@@ -31,6 +31,12 @@ const DaysQuery = z.object({
   range: DaysRange,
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(100).default(20),
+});
+
+/** 步数月历：年+月必传（不传默认当月由前端自己算，服务端不做“猜”） */
+const CalendarQuery = z.object({
+  year: z.coerce.number().int(),
+  month: z.coerce.number().int(),
 });
 
 /**
@@ -97,6 +103,12 @@ export async function werunRoutes(fastify: FastifyInstance) {
   fastify.get('/days', { onRequest: [fastify.authenticate] }, async (request) => {
     const { range, page, pageSize } = DaysQuery.parse(request.query);
     return success(await werunDayList(request.user.userId, range as WerunStatsRange | 'all', page, pageSize));
+  });
+
+  // 步数月历：某月每天的步数（2026-11-28，供步数统计页的日历格）
+  fastify.get('/calendar', { onRequest: [fastify.authenticate] }, async (request) => {
+    const { year, month } = CalendarQuery.parse(request.query);
+    return success(await werunMonthCalendar(request.user.userId, year, month));
   });
 
   // 报告页步数聚合：from/to 与 /overview 同口径 [from, to)，不传 = 全部时间

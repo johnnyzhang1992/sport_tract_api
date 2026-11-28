@@ -97,11 +97,11 @@ test('PM1 运动榜：他人视角隐私行匿名（隐私用户/无数据/uid 0
   const asV = await get('/sport-track/api/stats/leaderboard?type=running&period=all', tokenV);
   assert.equal(asV.statusCode, 200, asV.body);
   const rowsV = asV.json().data.top;
-  const pRow = rowsV.find((r: { name: string }) => r.name === '隐私用户');
-  assert.ok(pRow, '他人视角应出现匿名行');
-  assert.equal(pRow.privacy, true);
+  // 共享 dev 库里可能还有其他「隐私用户」行（任何开了 privacyMode 的真实账号都匿名显示），
+  // 所以不能按名字取第一个——2026-11-28 就因此拿到了别人（570.28km）。按本用例的距离定位。
+  const pRow = rowsV.find((r: { privacy?: boolean; distanceKm?: number }) => r.privacy === true && r.distanceKm === 500);
+  assert.ok(pRow, '他人视角应出现本用例的匿名行（500km）');
   assert.equal(pRow.uid, 0, 'uid 不下发（前端不可点开资料卡）');
-  assert.equal(pRow.distanceKm, 500, '距离照常展示（口径修订：仅身份匿名）');
   assert.ok(pRow.count >= 1, '轨迹条数照常展示');
   assert.equal(pRow.memberActive, false);
   const vRow = rowsV.find((r: { privacy?: boolean }) => !r.privacy);
@@ -134,10 +134,10 @@ test('PM3 步数榜：他人视角隐私行匿名（步数归零），本人 me 
   const asV = await get('/sport-track/api/werun/board?period=day', tokenV);
   assert.equal(asV.statusCode, 200, asV.body);
   const rowsV = asV.json().data.top;
-  const pRow = rowsV.find((r: { privacy?: boolean }) => r.privacy);
-  assert.ok(pRow, '他人视角应出现匿名行');
-  assert.equal(pRow.name, '隐私用户');
-  assert.equal(pRow.step, 8000, '步数照常展示（口径修订）');
+  // 同上：按本用例的步数定位，避免撞上共享库里其它隐私账号
+  const pRow = rowsV.find((r: { privacy?: boolean; step?: number }) => r.privacy === true && r.step === 8000);
+  assert.ok(pRow, '他人视角应出现本用例的匿名行（8000 步）');
+  assert.equal(pRow.name, '隐私用户', '匿名行名字统一为「隐私用户」');
   assert.equal(pRow.uid, 0);
   assert.equal(pRow.gender, 0);
   const vMe = asV.json().data.me;
