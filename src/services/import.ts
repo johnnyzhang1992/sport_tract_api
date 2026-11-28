@@ -28,6 +28,13 @@ export interface ImportedPoint {
   lng: number;
   altitude: number | null;
   timestamp: number;
+  /**
+   * 水平精度（米，越小越准）。GPX 标准没有这个字段，各家用 extensions 自报：
+   * Apple Health 导出的 GPX 在 <extensions><hAcc>1.33</hAcc> 里，Strava/Garmin 常用 hdop。
+   * 读不到就是 null——下游 compactTrackPoints 对 null 直接略过，不会写脏值。
+   * 有了它，导入轨迹才能享受与 App 录制同一套精度口径（详情页「平均精度」、accBad 标记）。
+   */
+  accuracy: number | null;
 }
 
 /** 解析元信息（时间戳是否存在为原始信号——finalize 会给缺失时间补 1s 间隔，之后就无法区分了） */
@@ -119,6 +126,8 @@ export function parseGpx(xml: string, meta?: ParseMeta): ImportedPoint[] {
           lng: lng as number,
           altitude: alt != null ? Math.round(alt * 10) / 10 : null,
           timestamp: Number.isFinite(time) && time > 0 ? time : 0,
+          // Apple Health 把水平精度放在 <extensions><hAcc>（米）；无该字段的文件为 null
+          accuracy: toNum(pt?.extensions?.hAcc),
         });
       }
     }
@@ -153,6 +162,7 @@ export function parseKml(xml: string, meta?: ParseMeta): ImportedPoint[] {
           lng: lng as number,
           altitude: alt != null ? Math.round(alt * 10) / 10 : null,
           timestamp: Number.isFinite(t) && t > 0 ? t : 0,
+          accuracy: null, // KML 没有水平精度字段
         });
       }
       continue;
@@ -171,6 +181,7 @@ export function parseKml(xml: string, meta?: ParseMeta): ImportedPoint[] {
         lng: lng as number,
         altitude: alt != null ? Math.round(alt * 10) / 10 : null,
         timestamp: 0, // KML coordinates 无时间，finalize 补全
+        accuracy: null, // KML 没有水平精度字段
       });
     }
   }
@@ -223,6 +234,7 @@ export function parseTcx(xml: string, meta?: ParseMeta): ImportedPoint[] {
             lng: lng as number,
             altitude: alt != null ? Math.round(alt * 10) / 10 : null,
             timestamp: Number.isFinite(time) && time > 0 ? time : 0,
+            accuracy: null, // TCX 无水平精度字段（hdop 语义不同，不混用）
           });
         }
       }

@@ -44,6 +44,31 @@ test('GPX 解析：lat/lon/ele/time 正确', () => {
   assert.ok(pts[2].timestamp > pts[1].timestamp);
 });
 
+test('GPX extensions.hAcc 解析为 accuracy（Apple Health 导出）', () => {
+  // Apple 把水平精度放在 <extensions><hAcc>（单位米），标准 GPX 没有这个字段
+  const gpx = `<?xml version="1.0"?>
+<gpx version="1.1" creator="Apple Health Export"><trk><trkseg>
+  <trkpt lat="30.4518" lon="114.4195"><ele>23.8</ele><time>2022-09-19T10:25:00Z</time><extensions><speed>1.52</speed><course>264.0</course><hAcc>1.33</hAcc></extensions></trkpt>
+  <trkpt lat="30.4519" lon="114.4196"><ele>23.9</ele><time>2022-09-19T10:25:05Z</time><extensions><hAcc>12.7</hAcc></extensions></trkpt>
+  <trkpt lat="30.4520" lon="114.4197"><ele>24.0</ele><time>2022-09-19T10:25:10Z</time></trkpt>
+</trkseg></trk></gpx>`;
+  const pts = parseGpx(gpx);
+  assert.equal(pts.length, 3);
+  assert.equal(pts[0].accuracy, 1.33, 'hAcc 应读成 accuracy');
+  assert.equal(pts[1].accuracy, 12.7);
+  assert.equal(pts[2].accuracy, null, '没有 extensions 的文件为 null（不写脏值）');
+});
+
+test('KML / TCX 无精度字段：accuracy 一律 null（不能让 KML 解析报错）', () => {
+  assert.equal(parseKml(KML_SAMPLE)[0].accuracy, null);
+  const tcx = `<?xml version="1.0"?>
+<TrainingCenterDatabase><Activities><Activity><Lap><Track>
+  <Trackpoint><Time>2026-08-12T00:00:00Z</Time><Position><LatitudeDegrees>31.23</LatitudeDegrees><LongitudeDegrees>121.47</LongitudeDegrees></Position><AltitudeMeters>10</AltitudeMeters></Trackpoint>
+  <Trackpoint><Time>2026-08-12T00:00:05Z</Time><Position><LatitudeDegrees>31.24</LatitudeDegrees><LongitudeDegrees>121.48</LongitudeDegrees></Position><AltitudeMeters>11</AltitudeMeters></Trackpoint>
+</Track></Lap></Activity></Activities></TrainingCenterDatabase>`;
+  assert.equal(parseTcx(tcx)[0].accuracy, null);
+});
+
 test('KML 解析：coordinates 经度在前调换', () => {
   const pts = parseKml(KML_SAMPLE);
   assert.equal(pts.length, 3);
