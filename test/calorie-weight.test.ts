@@ -182,3 +182,131 @@ test('CW5 GPX 导入：与手录同一体重口径', async () => {
   const act = await detail(imported.json().data.id);
   assertCaliber(act, '导入');
 });
+
+/* ==========================================================================
+ * 体重月历（2026-11-28）：GET /users/weight-calendar
+ * ========================================================================== */
+import { WeightLogModel } from '../src/models/weight-log.model.js';
+
+function dayMs(day: string, hour = 12): number {
+  // 小时要补零：T0${12} 会拼出 T012:00:00 → NaN
+  return Date.parse(`${day}T${String(hour).padStart(2, '0')}:00:00+08:00`);
+}
+
+test('WCAL-1 体重月历：按天取最后一条，返回当月最新/最低/最高/天数', async () => {
+  // fixture 用户由 before 里的 mock 登录创建，id 存在 userId 变量里（openid 是 mock 生成的）
+  await WeightLogModel.deleteMany({ userId });
+
+  // 同一天两次称重 → 取最后那条（75.6）
+  await WeightLogModel.create({ userId, weightKg: 76.2, createdAt: dayMs('2026-03-05', 8) });
+  await WeightLogModel.create({ userId, weightKg: 75.6, createdAt: dayMs('2026-03-05', 20) });
+  await WeightLogModel.create({ userId, weightKg: 74.1, createdAt: dayMs('2026-03-17') });
+  // 边界：上月末 / 下月初都不该落进 3 月
+  await WeightLogModel.create({ userId, weightKg: 80, createdAt: Date.parse('2026-02-28T23:59:00+08:00') });
+  await WeightLogModel.create({ userId, weightKg: 81, createdAt: Date.parse('2026-04-01T00:01:00+08:00') });
+
+  const res = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-calendar?year=2026&month=3',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  const d = res.json().data;
+  assert.equal(d.year, 2026);
+  assert.equal(d.month, 3);
+  assert.equal(d.count, 2, '只有 3-05 和 3-17 两天');
+  const map = Object.fromEntries(d.days.map((x: { date: string; weightKg: number }) => [x.date, x.weightKg]));
+  assert.equal(map['2026-03-05'], 75.6, '同日多次取最后一条');
+  assert.equal(map['2026-03-17'], 74.1);
+  assert.equal(d.latest, 74.1, '当月最后一次称重');
+  assert.equal(d.min, 74.1);
+  assert.equal(d.max, 75.6);
+});
+
+test('WCAL-2 体重月历：空月返回空数组 + null；参数越界 400；未登录 401', async () => {
+  const res = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-calendar?year=2021&month=1',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(res.statusCode, 200);
+  const d = res.json().data;
+  assert.deepEqual(d.days, []);
+  assert.equal(d.count, 0);
+  assert.equal(d.latest, null);
+  assert.equal(d.min, null);
+
+  const bad1 = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-calendar?year=2026&month=13',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(bad1.statusCode, 400);
+  const bad2 = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-calendar?year=1999&month=1',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(bad2.statusCode, 400);
+
+  const noAuth = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-calendar?year=2026&month=3',
+  });
+  assert.equal(noAuth.statusCode, 401);
+});
+
+test('WCAL-3 weight-logs 支持 year 过滤：只看某一自然年；非法年份 400', async () => {
+  await WeightLogModel.deleteMany({ userId });
+  // 三年各一条，其中 2023 两条
+  await WeightLogModel.create({ userId, weightKg: 70, createdAt: Date.parse('2022-06-01T12:00:00+08:00') });
+  await WeightLogModel.create({ userId, weightKg: 71, createdAt: Date.parse('2023-01-01T00:00:01+08:00') });
+  await WeightLogModel.create({ userId, weightKg: 72, createdAt: Date.parse('2023-12-31T23:59:00+08:00') });
+  await WeightLogModel.create({ userId, weightKg: 73, createdAt: Date.parse('2024-02-01T12:00:00+08:00') });
+
+  const res = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-logs?year=2023',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  const d = res.json().data;
+  assert.equal(d.items.length, 2, '只返回 2023 年的两条');
+  assert.equal(d.total, 2);
+  // 仍是时间倒序（前端统一按 items[0] 当「最新一条」）
+  assert.equal(d.items[0].weightKg, 72);
+  assert.equal(d.items[1].weightKg, 71);
+
+  const bad = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-logs?year=1999',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(bad.statusCode, 400);
+
+  await WeightLogModel.deleteMany({ userId });
+});
+
+test('WCAL-4 weight-logs?bucket=month：每月最后一条、时间倒序、total 是真实记录数', async () => {
+  await WeightLogModel.deleteMany({ userId });
+  await WeightLogModel.create({ userId, weightKg: 70, createdAt: Date.parse('2023-01-05T12:00:00+08:00') });
+  await WeightLogModel.create({ userId, weightKg: 71, createdAt: Date.parse('2023-01-20T12:00:00+08:00') }); // 1 月最后
+  await WeightLogModel.create({ userId, weightKg: 72, createdAt: Date.parse('2023-02-10T12:00:00+08:00') });
+
+  const res = await app.inject({
+    method: 'GET',
+    url: '/sport-track/api/users/weight-logs?bucket=month',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  const d = res.json().data;
+  assert.equal(d.bucket, 'month');
+  assert.equal(d.items.length, 2, '两个月');
+  assert.equal(d.items[0].month, '2023-02', '倒序：最新月在前');
+  assert.equal(d.items[0].weightKg, 72);
+  assert.equal(d.items[1].month, '2023-01');
+  assert.equal(d.items[1].weightKg, 71, '1 月取最后一条');
+  assert.equal(d.total, 3, 'total 是真实记录数，不是月数');
+
+  await WeightLogModel.deleteMany({ userId });
+});

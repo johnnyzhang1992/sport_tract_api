@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { Types } from 'mongoose';
 import { UserModel } from '../models/user.model.js';
 import { WeightLogModel } from '../models/weight-log.model.js';
 import { checkImage, checkText } from '../services/wechat-sec.js';
@@ -134,10 +135,51 @@ export async function userRoutes(fastify: FastifyInstance) {
   // 体重变化趋势：最近 N 条（时间倒序）
   // 体重变化趋势：按维度（today/week/month/year）返回记录（时间倒序）
   fastify.get('/weight-logs', { onRequest: [fastify.authenticate] }, async (request) => {
-    const q = request.query as { range?: string; limit?: string };
+    const q = request.query as { range?: string; limit?: string; bucket?: string; year?: string };
+    // bucket=month（2026-11-28）：按月取该月最后一条。range=all 时记录可能有上千条，
+    // 逐条返回会被 limit 截断（前端的「全部」趋势就成了最近 200 条），按月聚合才是趋势该有的粒度。
+    if (q.bucket === 'month') {
+      const aggPromise = WeightLogModel.aggregate<{ _id: string; weightKg: number; createdAt: number }>([
+        // aggregate 不做 schema 类型转换：userId 是 ObjectId，直接传 string 会一条都匹配不到
+        { $match: { userId: new Types.ObjectId(request.user.userId) } },
+        { $sort: { createdAt: 1 } },
+        {
+          $group: {
+            _id: {
+              $dateToString: { format: '%Y-%m', date: { $toDate: '$createdAt' }, timezone: '+08:00' },
+            },
+            weightKg: { $last: '$weightKg' },
+            createdAt: { $last: '$createdAt' },
+          },
+        },
+        // 与 range 模式一致返回**时间倒序**：前端统一按 items[0] 当「最新一条」
+        { $sort: { _id: -1 } },
+      ]);
+      // total 给「全部记录数」而不是月数：页面上的「累计记录」要的是称重次数（月数是 105、次数是 1332）
+      const [rows, total] = await Promise.all([
+        aggPromise,
+        WeightLogModel.countDocuments({ userId: request.user.userId }),
+      ]);
+      return success({
+        items: rows.map((r) => ({ month: r._id, weightKg: r.weightKg, createdAt: r.createdAt })),
+        total,
+        bucket: 'month',
+      });
+    }
     const limit = Math.min(Number(q.limit) || 200, 1000);
     const filter: Record<string, unknown> = { userId: request.user.userId };
-    if (q.range && q.range !== 'all') {
+    // year=2023（2026-11-28）：只看某一自然年。原来的档位只有「今年 / 全部」，
+    // 「全部」是全期按月取样，历史某一年在曲线上只是很小一段，没法聚焦。
+    // 与 range 互斥：year 优先。
+    const yearParam = Number(q.year);
+    if (Number.isInteger(yearParam) && yearParam >= 2000 && yearParam <= 2100) {
+      filter.createdAt = {
+        $gte: Date.parse(`${yearParam}-01-01T00:00:00+08:00`),
+        $lt: Date.parse(`${yearParam + 1}-01-01T00:00:00+08:00`),
+      };
+    } else if (q.year !== undefined) {
+      throw new AppError(400, '年份超出范围（2000-2100）');
+    } else if (q.range && q.range !== 'all') {
       const now = Date.now();
       const DAY = 86400000;
       const start =
@@ -150,12 +192,65 @@ export async function userRoutes(fastify: FastifyInstance) {
               : now - 365 * DAY;
       filter.createdAt = { $gte: start };
     }
-    const logs = await WeightLogModel.find(filter)
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .lean();
+    // total 是「该区间内的全部记录数」——items 受 limit 截断，而页面上的「记录次数」
+    // 要的是真实总数（2026-11-28：原来前端拿 items.length，选「本月」时显示的其实是本月条数）
+    const [logs, total] = await Promise.all([
+      WeightLogModel.find(filter).sort({ createdAt: -1 }).limit(limit).lean(),
+      WeightLogModel.countDocuments(filter),
+    ]);
     return success({
       items: logs.map((l) => ({ weightKg: l.weightKg, createdAt: l.createdAt })),
+      total,
+    });
+  });
+
+  // 体重月历（2026-11-28）：某月每天的体重，给体重趋势页的日历格
+  // 同一天多次称重取**最后一条**（同一天内以最新为准，与「最新体重」口径一致）
+  fastify.get('/weight-calendar', { onRequest: [fastify.authenticate] }, async (request) => {
+    const q = request.query as { year?: string; month?: string };
+    const year = Number(q.year);
+    const month = Number(q.month);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      throw new AppError(400, '年份超出范围（2000-2100）');
+    }
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      throw new AppError(400, '月份需在 1-12 之间');
+    }
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    // createdAt 是毫秒时间戳；按月区间 [月初 00:00(东八区), 下月初 00:00) 过滤
+    const startMs = Date.parse(`${year}-${pad2(month)}-01T00:00:00+08:00`);
+    const endMs = Date.parse(`${year}-${pad2(month)}-${pad2(lastDay)}T23:59:59.999+08:00`) + 1;
+
+    const logs = await WeightLogModel.find({
+      userId: request.user.userId,
+      createdAt: { $gte: startMs, $lt: endMs },
+    })
+      .select({ weightKg: 1, createdAt: 1 })
+      .sort({ createdAt: 1 })
+      .lean();
+
+    // 按东八区自然日分组，取当天最后一条
+    const byDay = new Map<string, { weightKg: number; createdAt: number }>();
+    for (const l of logs) {
+      const day = new Date(Number(l.createdAt) + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      byDay.set(day, { weightKg: Number(l.weightKg), createdAt: Number(l.createdAt) });
+    }
+    const days = [...byDay.entries()]
+      .map(([date, v]) => ({ date, weightKg: Math.round(v.weightKg * 10) / 10 }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const values = days.map((d) => d.weightKg);
+    return success({
+      year,
+      month,
+      days,
+      /** 有记录的天数 */
+      count: days.length,
+      /** 当月最后一次称重；没记录为 null */
+      latest: days.length ? days[days.length - 1].weightKg : null,
+      min: values.length ? Math.min(...values) : null,
+      max: values.length ? Math.max(...values) : null,
     });
   });
 
