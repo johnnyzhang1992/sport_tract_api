@@ -1563,6 +1563,12 @@ test('导入轨迹：车速段同样剔除（与 finish 同口径），vehicleMs
   );
   const vehPts = (act.trackPoints as Array<{ vehicle?: boolean }>).filter((p) => p.vehicle === true);
   assert.equal(vehPts.length, 50, '车速段的 50 个点应带 vehicle 标记落库');
+
+  // 2026-11-28：导入时必须当场算好 fastestKm/pbMarks。
+  // 之前不写这两项，靠 stats.bestRecords 的惰性补算——用户刚导完就打开轨迹详情，
+  // 「最快 1km」一格是空的，要先去一次「全部纪录」才会出现。
+  assert.ok(act.fastestKm > 0, `导入轨迹应当场算出最快 1km，实际 ${act.fastestKm}`);
+  assert.ok(Array.isArray(act.pbMarks), 'pbMarks 应落库为数组（不再依赖惰性补算）');
 });
 
 test('导出 GPX → 再导入：经纬度往返一致（GPX 标准是 WGS-84，导出必须反算 GCJ-02）', async () => {

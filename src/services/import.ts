@@ -8,7 +8,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { ActivityModel } from '../models/activity.model.js';
 import { compactTrackPoints } from '../utils/track-compact.js';
 import { AppError } from '../utils/app-error.js';
-import { calcStats, haversineDistance, type TrackPointLike } from '../utils/pace.js';
+import { calcStats, calcFastestKm, calcPbMarks, haversineDistance, type TrackPointLike } from '../utils/pace.js';
 import { calcPerfScore } from '../utils/perf-score.js';
 import { detectCrs } from '../utils/crs-detect.js';
 import { classifyTrackKind } from '../utils/track-kind.js';
@@ -364,6 +364,11 @@ export async function importActivity(
     vehicleM: Math.round(veh.vehicleM),
     distance: stats.distance,
     avgPace: stats.avgPace,
+    // 最快 1km 与距离里程碑（2026-11-28）：与 finish 同口径。
+    // 原来导入不写这两项，靠 stats.bestRecords 的惰性补算——导致“刚导完就打开轨迹详情”
+    // 看不到「最快 1km」，要等用户去过一次「全部纪录」才被补上。
+    fastestKm: calcFastestKm(storedPoints, type),
+    pbMarks: calcPbMarks(storedPoints),
     calories: stats.calories,
     elevationGain: stats.elevationGain,
     maxAltitude: stats.maxAltitude,
