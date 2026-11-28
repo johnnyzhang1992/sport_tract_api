@@ -48,7 +48,9 @@ curl -X POST http://localhost:3004/api/auth/login \
 | `pnpm dev` | 开发模式（tsx watch，端口 3004） |
 | `pnpm build` | 编译到 dist/（tsc） |
 | `pnpm start` | 运行编译产物（生产） |
-| `pnpm test` | 接口测试（node:test + fastify.inject，需本地 MongoDB） |
+| `pnpm test` | 接口测试（node:test + fastify.inject）。**跑在独立库 `sport-track-itest`**，不碰 dev 库 |
+| `bash test/reset-db.sh` | 重建测试库（测试库被写坏/索引冲突时用） |
+| `pnpm test:dev` | 旧行为：直接跑、连 `MONGODB_URI` 指的库（会清数据，仅用于调试） |
 | `pnpm typecheck` | 类型检查（src + test） |
 
 ## 环境变量

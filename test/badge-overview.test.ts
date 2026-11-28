@@ -530,8 +530,10 @@ test('BO16 倍率型里程碑（200%完成目标）：卡面印百分比、进�
 
 test('BO17 年度报告返回徽章明细：列出区间内解锁的徽章，按日期倒序（2026-11-19）', async () => {
   const { planRangeReport } = await import('../src/services/exercise-plan.js');
-  const u = await UserModel.findOne({ openid: 'trophy-preview' });
-  assert.ok(u, '需要 trophy-preview 测试账号');
+  // 2026-11-28：原来依赖 dev 库手工建的 trophy-preview 账号（空库跑就挂）。
+  // 改用本文件自己的 fixture bov-a（40 条跑步 + 30 条骑行，数据类徽章足够解锁）。
+  const u = await UserModel.findOne({ openid: 'bov-a' });
+  assert.ok(u, '本文件的 fixture 用户 bov-a 应存在');
   const from = Date.parse('2026-01-01T00:00:00+08:00');
   const to = Date.parse('2026-12-31T23:59:59+08:00');
   const rep = await planRangeReport(String(u._id), from, to);
