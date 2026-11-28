@@ -223,3 +223,42 @@ test('WS-9 月历参数与鉴权：月份/年份越界 400，缺参 400，未登
   const noAuth = await get('/calendar?year=2026&month=3', null);
   assert.equal(noAuth.statusCode, 401);
 });
+
+test('WS-10 全期趋势：按年分桶覆盖最早记录→今天，缺失年份补 0 柱', async () => {
+  // 本用例用户已有 400 天前的数据（bjDateAgo(400)），再加两个跨年的点
+  await seed('2024-03-10', 1000);
+  await seed('2025-07-20', 2000);
+
+  const res = await get('/stats?bucket=year');
+  assert.equal(res.statusCode, 200, res.body);
+  const d = res.json().data;
+  assert.equal(d.bucket, 'year');
+  assert.ok(d.trend.length >= 3, '至少覆盖 2024/2025/2026 三年');
+  const byLabel = Object.fromEntries((d.trend as Array<{ label: string; step: number }>).map((b) => [b.label, b.step]));
+  // 2024 年本文件没别的数据，可精确断言；2025 年还躺着 before 里 bjDateAgo(400) 的记录，
+  // 只能断言「至少包含本用例的 2000」
+  assert.equal(byLabel['2024'], 1000);
+  assert.ok(byLabel['2025'] >= 2000, `2025 应含本用例的 2000 步，实际 ${byLabel['2025']}`);
+  assert.ok(byLabel['2026'] > 0, '今年有数据');
+  // 中间没有记录的年份也要有柱子（补 0），保证时间轴均匀
+  assert.ok(Object.keys(byLabel).length === d.trend.length, '每年一根柱');
+});
+
+test('WS-11 全期趋势：按半年分桶 1-6 月/7-12 月，标签 xx上/xx下', async () => {
+  const res = await get('/stats?bucket=half');
+  assert.equal(res.statusCode, 200, res.body);
+  const d = res.json().data;
+  assert.equal(d.bucket, 'half');
+  const labels = (d.trend as Array<{ label: string; step: number }>).map((b) => b.label);
+  assert.ok(labels.includes('24上'), `应含 2024 上半年，实际 ${labels.join(',')}`);
+  assert.ok(labels.includes('25下'), '应含 2025 下半年（2025-07-20 落在下半年）');
+  const byLabel = Object.fromEntries((d.trend as Array<{ label: string; step: number }>).map((b) => [b.label, b.step]));
+  assert.equal(byLabel['24上'], 1000, '2024 上半年只有本用例的数据');
+  assert.ok(byLabel['25下'] >= 2000, `2025 下半年应含本用例的 2000 步，实际 ${byLabel['25下']}`);
+});
+
+test('WS-12 全期趋势参数校验：非法 bucket 400', async () => {
+  const bad = await get('/stats?bucket=quarter');
+  assert.equal(bad.statusCode, 400);
+  assert.match(bad.json().message, /half|year/);
+});

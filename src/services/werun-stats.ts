@@ -37,12 +37,23 @@ export interface WerunTrendBucket {
   step: number;
 }
 
+/**
+ * 趋势分桶粒度（2026-11-28 扩 half/year）：
+ * - day/week/month：窗口内分桶（range=7/30/180/365）
+ * - half/year：**全期**分桶（看长期趋势，窗口固定为「最早记录 → 今天」）
+ */
+export type WerunBucketKind = 'day' | 'week' | 'month' | 'half' | 'year';
+
+/** 全期分桶的两个档（走 ?bucket= 而不是 ?range=） */
+export const WERUN_ALL_BUCKETS = ['half', 'year'] as const;
+export type WerunAllBucket = (typeof WERUN_ALL_BUCKETS)[number];
+
 export interface WerunStatsResult {
   range: WerunStatsRange;
   startDate: string;
   endDate: string;
-  /** 7/30 日按日；180 按周；365 按月 */
-  bucket: 'day' | 'week' | 'month';
+  /** 7/30 日按日；180 按周；365 按月；bucket=half/year 时是全期按半年/年 */
+  bucket: WerunBucketKind;
   overview: WerunStatsOverview;
   trend: WerunTrendBucket[];
   /** compare=1 时下发：紧邻当前窗口之前的同长度窗口 */
@@ -119,7 +130,7 @@ function buildTrend(
   startDate: string,
   endDate: string,
   stepByDate: Map<string, number>,
-  bucket: 'day' | 'week' | 'month',
+  bucket: WerunBucketKind,
 ): WerunTrendBucket[] {
   if (bucket === 'day') {
     const out: WerunTrendBucket[] = [];
@@ -138,6 +149,14 @@ function buildTrend(
       // ISO 周（周一为首日）：窗口从周中开始时，首桶只含窗口内的那几天
       key = addDays(d, -((weekdayIndex(d) + 6) % 7));
       label = mmdd(key);
+    } else if (bucket === 'half') {
+      // 自然半年：1-6 月 = 上半年，7-12 月 = 下半年
+      const monthOf = Number(d.slice(5, 7));
+      key = `${d.slice(0, 4)}-H${monthOf <= 6 ? 1 : 2}`;
+      label = `${d.slice(2, 4)}${monthOf <= 6 ? '上' : '下'}`;
+    } else if (bucket === 'year') {
+      key = d.slice(0, 4);
+      label = key;
     } else {
       key = d.slice(0, 7);
       label = key.replace('-', '/');
@@ -346,4 +365,32 @@ export async function werunMonthCalendar(
     activeDays: days.length,
     bestStep: days.reduce((m, d) => (d.step > m ? d.step : m), 0),
   };
+}
+
+/**
+ * 全期趋势（2026-11-28）：按半年或按年聚合，窗口固定「最早有记录的那天 → 今天」。
+ *
+ * 为什么需要全期窗口：range=365 只有一年数据，按年聚合只出 1-2 根柱子，看不出趋势。
+ * 「半年 / 年」这两档的用途就是看长期（10 年）的步数变化，所以窗口放开到全部记录。
+ *
+ * 缺失的半天/整年照样补 0 柱（由 buildTrend 逐日补齐），这样柱状图的间距是均匀的时空轴，
+ * 不会因为某段时间没同步而挤在一起。
+ */
+export async function werunAllTrend(
+  userId: string,
+  bucket: WerunAllBucket,
+  now = Date.now(),
+): Promise<{ bucket: WerunAllBucket; startDate: string; endDate: string; trend: WerunTrendBucket[] }> {
+  const endDate = bjDateStr(now);
+  const first = await WerunDayModel.findOne({ userId: new Types.ObjectId(userId) })
+    .select({ date: 1 })
+    .sort({ date: 1 })
+    .lean();
+  const startDate = first?.date ? String(first.date) : endDate;
+
+  const rows = await loadRows(userId, startDate, endDate);
+  const stepByDate = new Map<string, number>();
+  for (const r of rows) stepByDate.set(String(r.date), Number(r.step) || 0);
+
+  return { bucket, startDate, endDate, trend: buildTrend(startDate, endDate, stepByDate, bucket) };
 }

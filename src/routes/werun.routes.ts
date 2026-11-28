@@ -5,7 +5,16 @@ import { WerunDayModel } from '../models/werun-day.model.js';
 import { code2Session } from '../services/wechat.js';
 import { assertWatermarkTrustworthy, decryptWeRunData, sanitizeStepInfoList } from '../services/werun.js';
 import { werunBoard, werunBoardProvinces } from '../services/werun-board.js';
-import { WERUN_STATS_RANGES, werunStats, werunDayList, werunMonthCalendar, type WerunStatsRange } from '../services/werun-stats.js';
+import {
+  WERUN_STATS_RANGES,
+  WERUN_ALL_BUCKETS,
+  werunStats,
+  werunAllTrend,
+  werunDayList,
+  werunMonthCalendar,
+  type WerunStatsRange,
+  type WerunAllBucket,
+} from '../services/werun-stats.js';
 import { exportWerunCsv } from '../services/werun-export.js';
 import { werunReport } from '../services/werun-report.js';
 import { assertExportRate, contentDisposition, exportStamp, EXPORT_CSV_MAX_ROWS } from '../services/export.js';
@@ -93,8 +102,18 @@ export async function werunRoutes(fastify: FastifyInstance) {
     return success(await werunBoardProvinces());
   });
 
-  // 个人步数统计：概况 + 趋势（7/30 按日、180 按周、365 按月；缺失日补 0）
+  // 个人步数统计：概况 + 趋势
+  // - ?range=7|30|180|365：窗口内分桶（日/日/周/月）
+  // - ?bucket=half|year：**全期**按半年/年分桶（2026-11-28，看长期趋势用）
   fastify.get('/stats', { onRequest: [fastify.authenticate] }, async (request) => {
+    const q = request.query as Record<string, unknown>;
+    if (q.bucket !== undefined) {
+      const bucket = String(q.bucket);
+      if (!(WERUN_ALL_BUCKETS as readonly string[]).includes(bucket)) {
+        throw new AppError(400, `bucket 只支持 ${WERUN_ALL_BUCKETS.join(' / ')}`);
+      }
+      return success(await werunAllTrend(request.user.userId, bucket as WerunAllBucket));
+    }
     const { range, compare } = StatsQuery.parse(request.query);
     return success(await werunStats(request.user.userId, range as WerunStatsRange, Date.now(), compare === 1));
   });
