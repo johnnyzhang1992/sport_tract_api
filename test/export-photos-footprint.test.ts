@@ -111,7 +111,8 @@ before(async () => {
 });
 
 after(async () => {
-  await FootprintRecordModel.deleteMany({});
+  // 2026-11-28：删掉了原来的 FootprintRecordModel.deleteMany({})——它会清空全表，
+  // 把 dev 库里手工打卡的足迹一并删掉（实测丢了真实数据）。下面已按 fixture ids 清，首行多余。
   const users = await UserModel.find({ openid: { $regex: /^expf-/ } }).select('_id').lean();
   const ids = users.map((u) => u._id);
   await ActivityModel.deleteMany({ userId: { $in: ids } });

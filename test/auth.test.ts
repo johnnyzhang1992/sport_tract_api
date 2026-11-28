@@ -16,8 +16,11 @@ before(async () => {
   await app.ready();
   // 清理测试数据（发号器不重置：dev 库存量用户已占号，重置会导致重复 uid）
   await clearMockLoginLogs();
-  await UserModel.deleteMany({ openid: /^mock_openid_/ });
-  await WeightLogModel.deleteMany({});
+  // 2026-11-28：原为 WeightLogModel.deleteMany({})（清空全表，会删掉 dev 库里真实体重记录）。
+  // 共享 dev 库只能清 mock 用户自己的。
+  const mockIds = (await UserModel.find({ openid: /^mock_openid_/ }).select('_id')).map((u) => u._id);
+  if (mockIds.length) await WeightLogModel.deleteMany({ userId: { $in: mockIds } });
+  await UserModel.deleteMany({ _id: { $in: mockIds } });
 });
 
 /** 删除 mock 用户产生的登录日志（避免污染 dev 库 UV/PV） */
@@ -28,7 +31,10 @@ async function clearMockLoginLogs() {
 
 after(async () => {
   await clearMockLoginLogs();
-  await UserModel.deleteMany({ openid: /^mock_openid_/ });
+  // mock 用户建的体重记录也要跟着走，否则删了用户会留孤儿（实测会残留 2 条）
+  const mockIds = (await UserModel.find({ openid: /^mock_openid_/ }).select('_id')).map((u) => u._id);
+  if (mockIds.length) await WeightLogModel.deleteMany({ userId: { $in: mockIds } });
+  await UserModel.deleteMany({ _id: { $in: mockIds } });
   await app.close();
 });
 
