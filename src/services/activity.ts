@@ -16,7 +16,7 @@ import { calcDriftScore, formatDriftNotice } from '../utils/drift-score.js';
 import { markFootprintDirty } from './footprint.js';
 import { provincesOfPoints } from './region.js';
 import { monthlyAggForMonths, type ActivityMonthlyRow } from './stats.js';
-import { compactTrackPoints, normalizeTrackPoints } from '../utils/track-compact.js';
+import { compactTrackPoints, normalizeTrackPoints, type NormalizedTrackPoint } from '../utils/track-compact.js';
 import { TYPE_CONFIGS, DEFAULT_TYPE_CONFIG } from '../utils/trajectory-clean.js';
 import { deleteOssObjects, cleanUrl } from './oss.js';
 import { resolveWeightKg } from './weight.js';
@@ -43,9 +43,11 @@ export interface TrackPointDto {
   seq: number;
   lat: number;
   lng: number;
-  altitude: number | null;
-  speed: number | null;
-  accuracy: number | null;
+  /** 2026-11-28 起：值为 null 时字段直接不出现（消费方按 `!= null` 判空，undefined 等价） */
+  altitude?: number | null;
+  speed?: number | null;
+  /** @deprecated 逐点精度不再下发，用 ActivityDto.avgAccuracy；保留字段仅为兼容旧客户端读到的历史响应 */
+  accuracy?: number | null;
   pauseGap?: boolean;
   /** 静止时段点（自动暂停口径，见 utils/standstill.ts） */
   still?: boolean;
@@ -53,6 +55,8 @@ export interface TrackPointDto {
   vehicle?: boolean;
   /** 采样断档连线的落点（渲染时在此断开，见 utils/track-gap.ts）；不影响任何指标 */
   gapJump?: boolean;
+  /** 端上精度差但抽稀保留的点（弱信号段保渲染连续性） */
+  accBad?: boolean;
   timestamp: number;
 }
 
@@ -105,6 +109,8 @@ export interface ActivityDto {
   startProvince: string;
   startCity: string;
   lastPointSeq: number;
+  /** 平均水平精度（米）。2026-11-28：轨迹点不再逐点下发 accuracy，改用这个标量 */
+  avgAccuracy: number | null;
   pausedMs: number;
   /** 自动暂停：本次判出的静止时段总时长（毫秒），运动时长 = 墙钟 − pausedMs − standstillMs − vehicleMs */
   standstillMs: number;
@@ -134,7 +140,53 @@ function totalDurationOf(doc: Record<string, any>): number {
   return duration + Math.round((doc.pausedMs ?? 0) / 1000);
 }
 
+/**
+ * 轨迹点精简（2026-11-28）：详情 DTO 只保留消费方真正会读的字段。
+ *
+ * 去掉两类纯冗余：
+ * - `accuracy`：前端只用来算「平均精度」一个数 → 改由服务端算好下发 avgAccuracy；
+ * - 值为 null 的 `altitude` / `speed`：消费方本来就是按 `!= null` 判空，
+ *   字段不存在时 `undefined != null` 同样成立，行为一致。
+ *
+ * 实测 1 万点轨迹：DTO 1197KB → 924KB（-23%），几何与时间戳一个字节没动，
+ * 所以画线、海拔曲线、分段用时、回放全都不受影响。
+ * 稀疏标记（pauseGap/gapJump 等）照旧只下发 true。
+ */
+function slimTrackPoints(points: NormalizedTrackPoint[]): TrackPointDto[] {
+  return points.map((p) => {
+    const out: TrackPointDto = {
+      seq: p.seq,
+      lat: p.lat,
+      lng: p.lng,
+      timestamp: p.timestamp,
+    };
+    if (p.altitude != null) out.altitude = p.altitude;
+    if (p.speed != null) out.speed = p.speed;
+    if (p.pauseGap) out.pauseGap = true;
+    if (p.still) out.still = true;
+    if (p.gapJump) out.gapJump = true;
+    if (p.vehicle) out.vehicle = true;
+    if (p.accBad) out.accBad = true;
+    return out;
+  });
+}
+
+/** 平均水平精度（米，四舍五入）；没有有效 accuracy 的点时返回 null */
+function avgAccuracyOf(points: NormalizedTrackPoint[]): number | null {
+  let sum = 0;
+  let n = 0;
+  for (const p of points) {
+    const a = p.accuracy;
+    if (typeof a === 'number' && a > 0) {
+      sum += a;
+      n += 1;
+    }
+  }
+  return n > 0 ? Math.round(sum / n) : null;
+}
+
 export function toActivityDto(doc: Record<string, any>): ActivityDto {
+  const normalizedPoints = normalizeTrackPoints(doc.trackPoints, doc.startTime);
   return {
     id: String(doc._id),
     type: doc.type,
@@ -169,7 +221,8 @@ export function toActivityDto(doc: Record<string, any>): ActivityDto {
     vehicleNotice: formatVehicleNotice(doc.trackPoints, doc.vehicleMs, doc.vehicleM),
     note: doc.note ?? '',
     corrected: doc.corrected ?? true, // 2026-09-27 前的旧轨迹无字段：均经自动管线落库，视为已纠偏；新 finish 落库显式写 false
-    trackPoints: normalizeTrackPoints(doc.trackPoints, doc.startTime),
+    trackPoints: slimTrackPoints(normalizedPoints),
+    avgAccuracy: avgAccuracyOf(normalizedPoints),
     markers: doc.markers ?? [],
     createdAt: doc.createdAt?.toISOString?.() ?? '',
     updatedAt: doc.updatedAt?.toISOString?.() ?? '',

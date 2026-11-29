@@ -1839,3 +1839,53 @@ test('列表支持 from/to 精确时间区间（报告页日期汇总下钻用�
 
   await ActivityModel.deleteMany({ _id: { $in: [a1._id, a2._id, a3._id] } });
 });
+
+test('导入/录制轨迹详情：DTO 不再下发逐点 accuracy 与 null 字段，改传 avgAccuracy', async () => {
+  const sessionS = await login('m2-slim-dto'); // login 内部会加 openid:act- 前缀
+  const tokenS = sessionS.accessToken;
+  const u = await UserModel.findById(sessionS.user.id).select('_id').lean();
+  const LAT0 = 31.23;
+  const pts = [
+    { seq: 1, lat: LAT0, lng: 114.4, altitude: 20, speed: null, accuracy: 3, timestamp: TEST_NOW - 300000 },
+    { seq: 2, lat: LAT0 + 0.001, lng: 114.401, altitude: null, speed: null, accuracy: 5, timestamp: TEST_NOW - 240000 },
+    { seq: 3, lat: LAT0 + 0.002, lng: 114.402, altitude: 22, speed: 2.5, accuracy: 7, timestamp: TEST_NOW - 180000 },
+  ];
+  const created = await ActivityModel.create({
+    userId: u!._id,
+    type: 'running',
+    status: 'finished',
+    startTime: TEST_NOW - 300000,
+    endTime: TEST_NOW - 180000,
+    duration: 120,
+    distance: 220,
+    avgPace: 545,
+    trackPoints: pts,
+    markers: [],
+  });
+
+  const res = await req('GET', `/sport-track/api/activities/${created._id}`, { token: tokenS });
+  assert.equal(res.statusCode, 200, res.body);
+  const act = res.json().data;
+
+  // 平均精度由服务端算：round((3+5+7)/3) = 5
+  assert.equal(act.avgAccuracy, 5, `应有 avgAccuracy=5，实际 ${act.avgAccuracy}`);
+
+  for (const p of act.trackPoints as Array<Record<string, unknown>>) {
+    assert.equal('accuracy' in p, false, '逐点 accuracy 不再下发');
+    // 值为 null 的 altitude/speed 直接不出现（消费方按 != null 判空，undefined 等价）
+    if (p.altitude === null) assert.fail('altitude 不应为 null');
+    if (p.speed === null) assert.fail('speed 不应为 null');
+  }
+  const p1 = (act.trackPoints as Array<Record<string, unknown>>)[0];
+  const p2 = (act.trackPoints as Array<Record<string, unknown>>)[1];
+  const p3 = (act.trackPoints as Array<Record<string, unknown>>)[2];
+  assert.equal(p1.altitude, 20, '有值照常下发');
+  assert.equal('altitude' in p2, false, 'null 的 altitude 字段被省略');
+  assert.equal('speed' in p1, false, 'null 的 speed 字段被省略');
+  assert.equal(p3.speed, 2.5, '有值的 speed 照常下发');
+  // 几何与时间戳一个字节没动
+  assert.equal(p1.lat, LAT0);
+  assert.equal(p3.timestamp, TEST_NOW - 180000);
+
+  await ActivityModel.deleteMany({ userId: u!._id });
+});
