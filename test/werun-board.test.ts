@@ -100,12 +100,20 @@ function monthFirst(): string {
   return `${bjToday(0).slice(0, 7)}-01`;
 }
 
-/** 各用户「今日」步数的期望值（B 的周一种子恰逢今天时，今天的日榜也会含它） */
+/**
+ * 各用户「今日」步数的期望值。
+ *
+ * 注意「锚点与今天撞车」的情况：addDays 走的是 upsert，同一天写两条会**后者覆盖前者**，
+ * 不是相加。所以：
+ * - A 的月锚点（本月 1 号 40000）落在今天时，今天是 40000 而不是 3000+40000；
+ * - B 的周锚点（本周一 10000）落在今天时，今天是 10000 而不是 5000+10000。
+ * 原来这里写的是相加，导致**每月 1 号 / 每周一跑测试必红**（2026-11-30 实测：期望 15000 实际 10000）。
+ */
 function expectedTodaySteps() {
   const today = bjToday(0);
   const mondayThis = bjMonday(0);
-  const aDay = 3000 + (monthFirst() === today ? 40000 : 0);
-  const bDay = 5000 + (mondayThis === today ? 10000 : 0);
+  const aDay = monthFirst() === today ? 40000 : 3000;
+  const bDay = mondayThis === today ? 10000 : 5000;
   return { today, mondayThis, aDay, bDay, cDay: 8000 };
 }
 
@@ -141,12 +149,23 @@ test('WB2 周榜：跨天求和、历史周用 periodKey 翻页', async () => {
   const mondayLast = bjMonday(-1);
   const monthFirstKey = monthFirst();
   // A 本周 = 今天 3000 + （本月 1 号若落在本周内的 40000）；B 本周 = 5000 + 10000（周一种子必在本周窗口）
-  const aThisWeek = 3000 + (monthFirstKey >= mondayThis ? 40000 : 0);
+  // 同「今天」撞车时锚点覆盖：A 本周 = 40000（不是 3000+40000）
+  const todayKey = bjToday(0);
+  const aThisWeek =
+    monthFirstKey === todayKey ? 40000 : 3000 + (monthFirstKey >= mondayThis ? 40000 : 0);
   const thisWeek = await board('?period=week');
   const d = thisWeek.json().data;
   assert.equal(d.players, 3);
-  const bRow = d.top.find((r: { step: number }) => r.step === 15000);
-  assert.ok(bRow, 'B 本周 = 今天 5000 + 本周一 10000 跨天求和');
+  // B 本周：周一锚点落在今天时被覆盖成 10000，否则 = 今天 5000 + 本周一 10000 跨天求和
+  const mondayIsToday = mondayThis === todayKey;
+  const bThisWeek = mondayIsToday ? 10000 : 15000;
+  const bRow = d.top.find((r: { step: number }) => r.step === bThisWeek);
+  assert.ok(
+    bRow,
+    mondayIsToday
+      ? 'B 本周 = 10000（周一锚点与今天撞车，同日覆盖而非相加）'
+      : 'B 本周 = 今天 5000 + 本周一 10000 跨天求和',
+  );
   assert.equal(d.me.step, aThisWeek, 'A 本周合计与种子推算一致');
 
   // 历史周：A 上周一标记 7000 必在；本月 1 号落在 [上周一, 本周一) 时 A 还有 40000 也在上周（两条都是 A，人数不变）

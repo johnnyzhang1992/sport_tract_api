@@ -193,11 +193,13 @@ test('OT-3 东八区日边界：BJ 23 点与次日 BJ 1 点分属两桶', async 
 });
 
 test('OT-4 month/week：周桶周一始；UV 周内重新去重（≠逐日 UV 相加）', async () => {
-  const mon = mondayOf(D0);
+  // 用**上一周**而不是本周：窗口是「近 30 天 → 今天」，今天恰好是周一时，
+  // 本周的周二/周三还在未来，落不进窗口（2026-11-30 实测 UV=0 而非 1）。
+  const mon = mondayOf(D0) - 7 * DAY;
   const d = await delta('month', 'week', async () => {
-    await log(opId, mon + DAY + 10 * 3600_000); // 周二
-    await log(opId, mon + 2 * DAY + 10 * 3600_000); // 周三
-    await log(normId, mon - DAY + 10 * 3600_000); // 上一周周日
+    await log(opId, mon + DAY + 10 * 3600_000); // 上一周周二
+    await log(opId, mon + 2 * DAY + 10 * 3600_000); // 上一周周三
+    await log(normId, mon - DAY + 10 * 3600_000); // 再上一周的周日
   });
   assert.equal(d.granularity, 'week');
   assert.equal(d.buckets[0].key, bjDateStr(mondayOf(D0 - 29 * DAY)), '首桶=窗口首日所在周的周一');

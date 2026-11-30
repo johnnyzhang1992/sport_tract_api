@@ -133,6 +133,20 @@ activitySchema.index({ userId: 1, provinces: 1 });
  */
 activitySchema.index({ type: 1, status: 1, startTime: 1 });
 
+/**
+ * 管理端概览（GET /admin/stats）的「新增轨迹」计数（2026-11-28）：
+ * `countDocuments({ createdAt: { $gte } })` 与 `{ createdAt, status: 'finished' }`。
+ *
+ * 不建这两个索引时是 **COLLSCAN**——activities 平均每文档 ~100KB（轨迹点是大头），
+ * 扫全表要读几百 MB。生产实测（2289 条 / 230MB）单次 136ms / 108ms，
+ * admin/stats 每周期跑两次、三个周期共 6 次 → 接口 1.69s。
+ * 加了之后单次 5ms / 3ms，接口 0.12s（14×）。
+ *
+ * 两个索引都要：`{createdAt}` 服务不带 status 的计数（复合索引 status 前缀用不上）。
+ */
+activitySchema.index({ createdAt: -1 });
+activitySchema.index({ status: 1, createdAt: -1 });
+
 export type Activity = mongoose.InferSchemaType<typeof activitySchema>;
 
 export const ActivityModel = models.Activity ?? model('Activity', activitySchema);
