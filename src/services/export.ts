@@ -30,7 +30,16 @@ export const EXPORT_CSV_MAX_ROWS_ADMIN = 20_000;
 export const EXPORT_GPX_MAX_ITEMS = 100;
 
 /** CSV/GPX 批处理批大小：CSV 走 aggregate 分批查（投影后行很小），GPX 逐小批取全文档防内存峰值 */
-const CSV_BATCH = 200;
+/**
+ * 单批拉取条数（2026-11-30：200 → 2000）。
+ *
+ * 分批用的是 $skip/$limit，而每批都要重新 $sort —— skip n 意味着「排序后丢弃前 n 条」，
+ * 前 n 条要么从索引顺序跳过、要么把文档拉出来再丢，代价随 n 增长。
+ * 生产实测（2021 条全站导出）：建批 200 → 11 批，每批平均 ~300ms，合计 3.3s；
+ * 一次拉完（limit 5000）只要 586ms。
+ * 2000 条 × 投影后 ~200 字节 ≈ 400KB，内存无压力（导出上限 20000 条也只是 4MB）。
+ */
+const CSV_BATCH = 2000;
 const ZIP_BATCH = 20;
 
 /** 导出频控：每 key（端点:用户）窗口内限 N 次；内存 Map 够用（个人工具量级，不上 Redis） */

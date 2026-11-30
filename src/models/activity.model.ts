@@ -155,6 +155,16 @@ activitySchema.index({ type: 1, status: 1, startTime: 1 });
  * 两个索引都要：`{createdAt}` 服务不带 status 的计数（复合索引 status 前缀用不上）。
  */
 activitySchema.index({ createdAt: -1 });
+
+/**
+ * 管理端全站导出（GET /admin/activities/export/summary）：$match{status} + $sort{startTime:-1, _id:1}。
+ * 已有 {userId,status,startTime} 与 {type,status,startTime} 都以别的字段打头，服务不了这个形状。
+ *
+ * **必须带 _id**：导出的排序是 `{ startTime: -1, _id: 1 }`（startTime 相同的行要有稳定次序），
+ * 只建 `{status, startTime}` 时 MongoDB 仍会退回内存排序——实测 586ms；
+ * 带上 _id 后完全走索引顺序：133ms（docsExamined=2000 / keysExamined=2000）。
+ */
+activitySchema.index({ status: 1, startTime: -1, _id: 1 });
 activitySchema.index({ status: 1, createdAt: -1 });
 
 export type Activity = mongoose.InferSchemaType<typeof activitySchema>;
