@@ -655,12 +655,40 @@ export async function adminRoutes(fastify: FastifyInstance) {
 
   // 轨迹省份/城市分布（按轨迹起点定位，离线 GeoJSON）
   fastify.get('/region-stats', { onRequest: [adminAuth] }, async () => {
-    const acts = await ActivityModel.find({ status: 'finished' })
-      .select('trackPoints')
-      .lean();
+    /*
+     * 2026-11-30 重写：原来 `find({status:'finished'}).select('trackPoints')` 把**所有轨迹的全部点**
+     * 拉进内存（生产 2021 条 / 230MB），然后每条只用 pts.find() 取第一个坐标算省市 —— 实测 6.5s。
+     *
+     * 而 finish / 导入时早就把 locateRegion 的结果落库了（startProvince / startCity），
+     * 所以主体走聚合：只读两个短字符串字段，分组在 MongoDB 端完成，不传大数据。
+     *
+     * 兜底：落库字段可能为空（2026-09 前的旧轨迹，生产实测 2021 条里 4 条），
+     * 这部分才回读 trackPoints 实时算，保证结果与旧实现逐条一致。
+     */
+    const [rows, missing] = await Promise.all([
+      ActivityModel.aggregate<{ _id: { p: string; c: string }; count: number }>([
+        { $match: { status: 'finished', startProvince: { $nin: ['', null] } } },
+        { $group: { _id: { p: '$startProvince', c: '$startCity' }, count: { $sum: 1 } } },
+      ]),
+      ActivityModel.find({
+        status: 'finished',
+        $or: [{ startProvince: '' }, { startProvince: null }, { startProvince: { $exists: false } }],
+      })
+        .select('trackPoints')
+        .lean(),
+    ]);
+
     const provMap = new Map<string, number>();
     const cityMap = new Map<string, { province: string; count: number }>();
-    for (const a of acts) {
+    for (const r of rows) {
+      provMap.set(r._id.p, (provMap.get(r._id.p) ?? 0) + r.count);
+      if (r._id.c) {
+        const prev = cityMap.get(r._id.c);
+        if (prev) prev.count += r.count;
+        else cityMap.set(r._id.c, { province: r._id.p, count: r.count });
+      }
+    }
+    for (const a of missing) {
       const pts = (a.trackPoints ?? []) as Array<{ lat?: number; lng?: number }>;
       const first = pts.find((p) => typeof p.lat === 'number' && typeof p.lng === 'number');
       if (!first) continue;
