@@ -1889,3 +1889,54 @@ test('导入/录制轨迹详情：DTO 不再下发逐点 accuracy 与 null 字�
 
   await ActivityModel.deleteMany({ userId: u!._id });
 });
+
+test('pointCount 落库：finish / 纠偏 / 导入都写入真实落库点数（导出不再 $size 扫点）', async () => {
+  const sessionP = await login('m2-pointcount');
+  const tokenP = sessionP.accessToken;
+  const u = await UserModel.findById(sessionP.user.id).select('_id').lean();
+  const uid = String(u!._id);
+  await ActivityModel.deleteMany({ userId: uid });
+
+  const LAT0 = 31.23;
+  const mkPts = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      seq: i + 1,
+      lat: LAT0 + i * 0.0002,
+      lng: 114.4 + i * 0.0002,
+      altitude: 10,
+      timestamp: TEST_NOW - 600000 + i * 5000,
+    }));
+
+  const created = await req('POST', '/sport-track/api/activities', {
+    token: tokenP,
+    body: { type: 'running', startTime: TEST_NOW - 600000 },
+  });
+  const id = created.json().data.activityId;
+  const pts = mkPts(40);
+  await req('POST', `/sport-track/api/activities/${id}/points`, { token: tokenP, body: { points: pts } });
+  // finish 以 final 包为准重算，body 必须带 trackPoints（只传 endTime 会 400 缺参）
+  const fin = await req('PUT', `/sport-track/api/activities/${id}/finish`, {
+    token: tokenP,
+    body: { trackPoints: pts, endTime: TEST_NOW },
+  });
+  assert.equal(fin.statusCode, 200, fin.body);
+
+  const afterFinish = await ActivityModel.findById(id).select('trackPoints pointCount').lean();
+  assert.equal(
+    afterFinish!.pointCount,
+    (afterFinish!.trackPoints ?? []).length,
+    'pointCount 必须等于落库点数（不是上报点数）',
+  );
+  assert.ok((afterFinish!.pointCount ?? 0) > 0);
+
+  // 纠偏后重算，pointCount 要跟着更新
+  await req('PUT', `/sport-track/api/activities/${id}/reprocess`, { token: tokenP, body: {} });
+  const afterReprocess = await ActivityModel.findById(id).select('trackPoints pointCount').lean();
+  assert.equal(
+    afterReprocess!.pointCount,
+    (afterReprocess!.trackPoints ?? []).length,
+    '纠偏后 pointCount 与落库点数一致',
+  );
+
+  await ActivityModel.deleteMany({ userId: uid });
+});

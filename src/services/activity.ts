@@ -530,13 +530,15 @@ export async function finishActivity(
   // cancelled 保存紧凑化原始点留底（与无效轨迹同待遇），endTime 用最后点时间
   const spanMs = validTs.length >= 2 ? Math.max(...validTs) - Math.min(...validTs) : (input.clientSpanMs ?? 0);
   if (spanMs > MAX_SPAN_MS) {
+    const cancelledPoints = compactTrackPoints(trackPoints, activity.startTime);
     const cancelled = await ActivityModel.findByIdAndUpdate(
       activityId,
       {
         $set: {
           status: 'cancelled',
           endTime: validTs.length > 0 ? Math.max(...validTs) : endTime,
-          trackPoints: compactTrackPoints(trackPoints, activity.startTime),
+          trackPoints: cancelledPoints,
+          pointCount: cancelledPoints.length,
           markers: input.markers ?? activity.markers ?? [],
           pausedMs: input.pausedMs,
           duration: Math.round(durationSec),
@@ -578,13 +580,15 @@ export async function finishActivity(
       : tooShort
         ? 'DISTANCE_TOO_SHORT'
         : 'IMPOSSIBLE_SPEED';
+    const cancelledPoints2 = compactTrackPoints(trackPoints, activity.startTime);
     const cancelled = await ActivityModel.findByIdAndUpdate(
       activityId,
       {
         $set: {
           status: 'cancelled',
           endTime,
-          trackPoints: compactTrackPoints(trackPoints, activity.startTime),
+          trackPoints: cancelledPoints2,
+          pointCount: cancelledPoints2.length,
           markers: input.markers ?? activity.markers ?? [],
           pausedMs: input.pausedMs,
           duration: Math.round(durationSec),
@@ -655,6 +659,7 @@ export async function finishActivity(
         status: 'finished',
         endTime,
         trackPoints: storedPoints,
+        pointCount: storedPoints.length,
         markers: input.markers ?? activity.markers ?? [],
         startAddress: input.startAddress,
         endAddress: input.endAddress,
@@ -816,6 +821,7 @@ export async function closeAbandonedActivity(
         status: 'finished',
         endTime,
         trackPoints: storedPoints,
+        pointCount: storedPoints.length,
         corrected: true, // 无人值守收尾：自动管线清好（用户不在场，无纠偏选择权）
         provinces: regions.provinces,
         startProvince: regions.startProvince,
@@ -1133,6 +1139,7 @@ export async function reprocessActivity(
     {
       $set: {
         trackPoints: storedPoints,
+        pointCount: storedPoints.length,
         provinces: regions.provinces,
         startProvince: regions.startProvince,
         startCity: regions.startCity,

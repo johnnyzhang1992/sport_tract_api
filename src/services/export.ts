@@ -146,7 +146,9 @@ export async function exportSummaryCsv(opts: SummaryOpts): Promise<Readable> {
             _id: 1,
             userId: 1, type: 1, startTime: 1, endTime: 1, duration: 1,
             pausedMs: 1, standstillMs: 1, vehicleMs: 1, distance: 1,
-            pointCount: { $size: { $ifNull: ['$trackPoints', []] } },
+            // 2026-11-30：优先读落库的 pointCount。$size 这里会让 MongoDB 加载整条点数组
+            // （生产 2021 条 / 230MB，实测 3.7s）；老数据没该字段时才回退到 $size。
+            pointCount: { $ifNull: ['$pointCount', { $size: { $ifNull: ['$trackPoints', []] } }] },
           },
         },
         { $skip: skip },

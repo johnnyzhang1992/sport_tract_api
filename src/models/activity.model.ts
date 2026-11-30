@@ -98,6 +98,16 @@ const activitySchema = new Schema(
     markers: { type: [markerSchema], default: [] },
 
     lastPointSeq: { type: Number, default: 0 }, // 已接收最大 seq（幂等去重）
+    /**
+     * 落库轨迹点数（= trackPoints.length），2026-11-30 加。
+     * 用途：导出 CSV 只要一个「点数」数字，而 `$size: '$trackPoints'` 会让 MongoDB
+     * 把整条轨迹点数组加载进内存——生产 2021 条 / 230MB，实测 3.7s。
+     * 注意不能拿 lastPointSeq 顶替：它是客户端上报的最大 seq，compactTrackPoints 压缩后点数会少一截。
+     * 老数据无此字段时，导出侧用 $ifNull 回退到 $size（慢但正确），回填脚本补齐后走快路径。
+     */
+    // 不设 default：未写入时字段不存在，导出侧的 $ifNull 才会回退到 $size。
+    // （给 default: 0 会让 $ifNull 认为「有值」，直接创建但没经过 finish 的文档就导出成 0 点）
+    pointCount: { type: Number },
     pausedMs: { type: Number, default: 0 },
     deviceInfo: { type: Schema.Types.Mixed, default: null },
     note: { type: String, default: '' }, // 备注（用户编辑）

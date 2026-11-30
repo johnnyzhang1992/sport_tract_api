@@ -364,6 +364,7 @@ export async function importActivity(
   // 落库省市（按省查询轨迹用）
   const regions = provincesOfPoints(trackPoints);
 
+  const storedTrackPoints = compactTrackPoints(trackPoints.slice(0, MAX_TRACK_POINTS), startTime);
   const activity = await ActivityModel.create({
     userId,
     type,
@@ -392,7 +393,8 @@ export async function importActivity(
     provinces: regions.provinces,
     startProvince: regions.startProvince,
     startCity: regions.startCity,
-    trackPoints: compactTrackPoints(trackPoints.slice(0, MAX_TRACK_POINTS), startTime),
+    trackPoints: storedTrackPoints,
+    pointCount: storedTrackPoints.length,
     markers: [],
     lastPointSeq: trackPoints.length,
     deviceInfo: { source: source || guessSource(filename), filename },
