@@ -26,7 +26,9 @@ const loginLogSchema = new Schema<LoginLog>({
   model: { type: String },
   sdkVersion: { type: String },
   appVersion: { type: String },
-  createdAt: { type: Date, default: Date.now, index: true },
+  // 用箭头包一层而不是直接引用 Date.now：`default: Date.now` 在 schema 定义时就取走了
+  // 原始函数引用，测试里替换全局 Date.now（冻结时钟）对它无效——实测登录日志仍写真实时间。
+  createdAt: { type: Date, default: () => Date.now(), index: true },
 });
 
 export const LoginLogModel = model<LoginLog>('LoginLog', loginLogSchema);

@@ -18,6 +18,11 @@ import { ExercisePlanPeriodModel } from '../src/models/exercise-plan-period.mode
 import { upsertPlan, finalizePlanPeriod, listPlanCalendar, getPlanDayDetail } from '../src/services/exercise-plan.js';
 import { bjDateStr } from '../src/utils/bj-time.js';
 
+// 冻结「今天」（2026-06-17 周三/月中）：这些断言依赖东八区自然日/周/月边界，
+// 用真实时钟会在每月 1 号、每周一、年初切到别的分支（2026-11-30、12-01 连踩两次）。
+import { freezeToday } from './support/freeze-today.js';
+freezeToday();
+
 let app: FastifyInstance;
 const PREFIX = 'openid:plan-calendar';
 const DAY = 86_400_000;

@@ -6,6 +6,11 @@ import { UserModel } from '../src/models/user.model.js';
 import { WerunDayModel } from '../src/models/werun-day.model.js';
 import { LoginLogModel } from '../src/models/login-log.model.js';
 
+// 冻结「今天」（2026-06-17 周三/月中）：这些断言依赖东八区自然日/周/月边界，
+// 用真实时钟会在每月 1 号、每周一、年初切到别的分支（2026-11-30、12-01 连踩两次）。
+import { freezeToday, advanceClock } from './support/freeze-today.js';
+freezeToday();
+
 let app: FastifyInstance;
 let tokenA = '';
 let userIdA = '';
@@ -75,8 +80,16 @@ before(async () => {
   ] as const) {
     const u = await UserModel.findOne({ openid });
     // createdAt 显式放到未来：登录本身会异步补写一条 province=null 的登录日志（locateByIp 后置落库），
-    // 种子日志必须是这些用户「最新」的一条，省份口径才不被冲掉
-    await LoginLogModel.create({ userId: u!._id, ip: '127.0.0.1', province, city: '', createdAt: new Date(Date.now() + 3600_000) });
+    // 种子日志必须是这些用户「最新」的一条，省份口径才不被冲掉。
+    // 用 +1 天而不是 +1 小时：冻结时钟后两者只差 1 小时，一旦登录日志的时序有偏差
+    // 就会被判成更新的一条，省份直接丢（2026-12-01 改成 freezeToday 后踩到）。
+    await LoginLogModel.create({
+      userId: u!._id,
+      ip: '127.0.0.1',
+      province,
+      city: '',
+      createdAt: new Date(Date.now() + 86_400_000),
+    });
   }
 
   // 步数种子（断言的期望值全部由 test/fixtures 里同一套日期运算推出，任何一天跑都成立）：
@@ -202,6 +215,7 @@ test('WB3 月榜：本月合计含月锚点与今日；年榜窗口', async () =
 });
 
 test('WB4 省份过滤：默认全国；指定省份只出该省用户；无数据省份空榜', async () => {
+  advanceClock(61_000); // 省份索引缓存 TTL=60s，冻结时钟下必须显式推进才会重算
   const { aDay, bDay, cDay } = expectedTodaySteps();
   const gd = await board('?period=day&province=' + encodeURIComponent('广东省'));
   const g = gd.json().data;
@@ -262,6 +276,7 @@ test('WB6 游客可看榜：me 为 null；非法周期键 400', async () => {
 });
 
 test('WB7 省份选择器：来自登录日志省份（人数降序），广东省在列', async () => {
+  advanceClock(61_000);
   const res = await app.inject({ method: 'GET', url: '/sport-track/api/werun/board-provinces' });
   assert.equal(res.statusCode, 200);
   const provinces = res.json().data.provinces;

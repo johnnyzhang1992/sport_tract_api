@@ -8,7 +8,8 @@ import mongoose from 'mongoose';
 const AppSettingSchema = new mongoose.Schema({
   _id: { type: String, required: true },
   value: { type: mongoose.Schema.Types.Mixed },
-  updatedAt: { type: Date, default: Date.now },
+  // 同上：延迟求值，冻结时钟的测试才能生效
+  updatedAt: { type: Date, default: () => Date.now() },
 }, { versionKey: false });
 
 export const AppSettingModel = mongoose.model('AppSetting', AppSettingSchema, 'app_settings');

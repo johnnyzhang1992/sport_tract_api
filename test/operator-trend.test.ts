@@ -17,6 +17,11 @@ import { ActivityModel } from '../src/models/activity.model.js';
 import { bjToday0, bjDateStr, BJ_OFFSET_MS } from '../src/utils/bj-time.js';
 import { operatorTrend } from '../src/services/operator-trend.js';
 
+// 冻结「今天」（2026-06-17 周三/月中）：这些断言依赖东八区自然日/周/月边界，
+// 用真实时钟会在每月 1 号、每周一、年初切到别的分支（2026-11-30、12-01 连踩两次）。
+import { freezeToday } from './support/freeze-today.js';
+freezeToday();
+
 let app: FastifyInstance;
 const RUN = Date.now().toString(36);
 const OP = `otrend_op_${RUN}`;
