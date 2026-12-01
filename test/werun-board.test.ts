@@ -182,8 +182,12 @@ test('WB3 月榜：本月合计含月锚点与今日；年榜窗口', async () =
   const monthFirstKey = monthFirst();
   const mondayThis = bjMonday(0);
   // A 本月 = 1 号 40000 + 今天 3000 + （上周一标记若也落在本月内再 +7000）
+  // 但**今天恰好是 1 号**时，两条写同一天 → upsert 后者覆盖，A 本月只有 40000（2026-12-01 实测踩到）
   const mondayLast = bjMonday(-1);
-  const aMonth = 40000 + 3000 + (mondayLast >= monthFirstKey && mondayLast < mondayThis ? 7000 : 0);
+  const aMonth =
+    monthFirstKey === bjToday(0)
+      ? 40000
+      : 40000 + 3000 + (mondayLast >= monthFirstKey && mondayLast < mondayThis ? 7000 : 0);
   const month = await board('?period=month');
   const m = month.json().data;
   assert.ok(
@@ -212,27 +216,30 @@ test('WB4 省份过滤：默认全国；指定省份只出该省用户；无数�
 });
 
 test('WB5 TOP50 上限：52 人有步数时只出前 50，players 仍为 52，me 在 51 名也返回真实排名', async () => {
-  // 造 49 个新用户（加原 3 个 = 52），步数都比 A 高
+  // 造 50 个新用户（加原 3 个 = 53），步数都比 A 高 → A 恰好第 51 名（TOP50 之外）
+  // 原来造 49 个（共 52）时 A 是第 50 名，断言 `rank > 50` 在「今天==月初、A 今日=40000」时会挂
   const now = Date.now();
-  for (let i = 0; i < 49; i++) {
+  for (let i = 0; i < 50; i++) {
     // login 的 code 带 'openid:' 前缀，落库的 openid 是去前缀的裸值（mock 口径）
     const code = `openid:wrboard_pad_${i}`;
     await app.inject({ method: 'POST', url: '/sport-track/api/auth/login', payload: { code } });
     const u = await UserModel.findOne({ openid: `wrboard_pad_${i}` });
     await WerunDayModel.updateOne(
       { userId: u!._id, date: bjToday(0) },
-      { $set: { step: 10000 + i, syncedAt: now } },
+      // 50000+ 而不是 10000+：今天恰好是月初时 A 的今日步数是 40000（月初锚点覆盖），
+      // 10000 档会让 A 反而排第一，WB5 的前提「A 垫底」就不成立了
+      { $set: { step: 50000 + i, syncedAt: now } },
       { upsert: true },
     );
   }
   const res = await board('?period=day');
   const d = res.json().data;
-  assert.equal(d.players, 52);
+  assert.equal(d.players, 53);
   assert.equal(d.top.length, 50, '榜单只出 50 名');
   assert.equal(d.top[0].rank, 1);
   assert.equal(d.top.at(-1).rank, 50);
   assert.ok(d.me, 'A 有步数必有真实排名');
-  assert.ok(d.me.rank > 50, `A 步数垫底，排名应 > 50，实际 ${d.me.rank}`);
+  assert.ok(d.me.rank > 50, `A 在 TOP50 之外，排名应 > 50，实际 ${d.me.rank}`);
   // 清理垫底用户，避免影响其他文件（独立 openid 前缀也做了隔离）
   const padUsers = await UserModel.find({ openid: /^wrboard_pad_/ }).select('_id');
   await WerunDayModel.deleteMany({ userId: { $in: padUsers.map((u) => u._id) } });

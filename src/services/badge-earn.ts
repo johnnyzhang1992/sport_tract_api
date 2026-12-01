@@ -57,10 +57,12 @@ export interface BadgeEarnInput {
   periodRows: BadgeRangeRow[];
 }
 
-/** 某座徽章的获得记录：次数 + 首次获取日期 */
+/** 某座徽章的获得记录：次数 + 首次获取日期 + 最近一次（可重复徽章才 != earnDate） */
 export interface BadgeEarn {
   earnedCount: number;
   earnDate: string;
+  /** 最近一次获得日（YYYY-MM-DD）；一次性徽章恒等于 earnDate */
+  lastEarnDate: string;
 }
 
 /** 相邻两个自然日相差天数 */
@@ -131,6 +133,11 @@ export interface PerfectWeekStats {
   firstDistanceEnd: string;
   firstDurationEnd: string;
   firstCountEnd: string;
+  /** 最近一次合格的周末（2026-11-30 加：可重复徽章的详情半屏要显示「最近一次」） */
+  lastAllEnd: string;
+  lastDistanceEnd: string;
+  lastDurationEnd: string;
+  lastCountEnd: string;
 }
 
 /** 完美周统计：只认 daily 快照，一个自然周七天齐全才算 */
@@ -163,27 +170,48 @@ export function perfectWeekCounts(dailyRows: BadgeRangeRow[]): PerfectWeekStats 
   let firstDistanceEnd = '';
   let firstDurationEnd = '';
   let firstCountEnd = '';
+  let lastAllEnd = '';
+  let lastDistanceEnd = '';
+  let lastDurationEnd = '';
+  let lastCountEnd = '';
   for (const [wk, acc] of weeks.entries()) {
     if (acc.days !== 7) continue; // 快照不足七天（计划周内建立/取消）不算完美周
     const end = bjDateStr(Date.parse(`${wk}T00:00:00+08:00`) + 6 * DAY_MS); // 周日
     if (acc.all === 7) {
       all += 1;
       if (!firstAllEnd || end < firstAllEnd) firstAllEnd = end;
+      if (!lastAllEnd || end > lastAllEnd) lastAllEnd = end;
     }
     if (acc.distance === 7) {
       distance += 1;
       if (!firstDistanceEnd || end < firstDistanceEnd) firstDistanceEnd = end;
+      if (!lastDistanceEnd || end > lastDistanceEnd) lastDistanceEnd = end;
     }
     if (acc.duration === 7) {
       duration += 1;
       if (!firstDurationEnd || end < firstDurationEnd) firstDurationEnd = end;
+      if (!lastDurationEnd || end > lastDurationEnd) lastDurationEnd = end;
     }
     if (acc.count === 7) {
       count += 1;
       if (!firstCountEnd || end < firstCountEnd) firstCountEnd = end;
+      if (!lastCountEnd || end > lastCountEnd) lastCountEnd = end;
     }
   }
-  return { all, distance, duration, count, firstAllEnd, firstDistanceEnd, firstDurationEnd, firstCountEnd };
+  return {
+    all,
+    distance,
+    duration,
+    count,
+    firstAllEnd,
+    firstDistanceEnd,
+    firstDurationEnd,
+    firstCountEnd,
+    lastAllEnd,
+    lastDistanceEnd,
+    lastDurationEnd,
+    lastCountEnd,
+  };
 }
 
 /** 破纪录次数 + 每次破纪录的日期（逐日扫描新高） */
@@ -204,12 +232,19 @@ export function computeBadgeEarns(input: BadgeEarnInput): Record<string, BadgeEa
   const mark = (key: string, date: string) => {
     if (!date) return;
     const prev = earns[key];
-    if (!prev || date < prev.earnDate) earns[key] = { earnedCount: prev ? prev.earnedCount : 1, earnDate: date };
+    if (!prev || date < prev.earnDate) {
+      earns[key] = {
+        earnedCount: prev ? prev.earnedCount : 1,
+        earnDate: date,
+        // 一次性徽章的「最近一次」就是首次
+        lastEarnDate: prev && prev.lastEarnDate > date ? prev.lastEarnDate : date,
+      };
+    }
   };
   /** 可重复获得的系列：次数 = 满足次数，日期 = 最早那次 */
-  const markRepeatable = (key: string, count: number, date: string) => {
+  const markRepeatable = (key: string, count: number, date: string, lastDate: string) => {
     if (count <= 0) return;
-    earns[key] = { earnedCount: count, earnDate: date || '' };
+    earns[key] = { earnedCount: count, earnDate: date || '', lastEarnDate: lastDate || date || '' };
   };
 
   const days = [...input.days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -327,22 +362,22 @@ export function computeBadgeEarns(input: BadgeEarnInput): Record<string, BadgeEa
         break;
       }
       case 'perfectWeek': {
-        const map: Record<BadgeMetric, { n: number; first: string }> = {
-          perfectWeekAll: { n: perfect.all, first: perfect.firstAllEnd },
-          perfectWeekDistance: { n: perfect.distance, first: perfect.firstDistanceEnd },
-          perfectWeekDuration: { n: perfect.duration, first: perfect.firstDurationEnd },
-          perfectWeekCount: { n: perfect.count, first: perfect.firstCountEnd },
-          streakBest: { n: 0, first: '' },
-          ringsClosed: { n: 0, first: '' },
-          totalDistanceKm: { n: 0, first: '' },
-          totalDurationHour: { n: 0, first: '' },
-          achieved: { n: 0, first: '' },
-          typeDistanceKm: { n: 0, first: '' },
-          typeDurationHour: { n: 0, first: '' },
-          typeCount: { n: 0, first: '' },
+        const map: Record<BadgeMetric, { n: number; first: string; last: string }> = {
+          perfectWeekAll: { n: perfect.all, first: perfect.firstAllEnd, last: perfect.lastAllEnd },
+          perfectWeekDistance: { n: perfect.distance, first: perfect.firstDistanceEnd, last: perfect.lastDistanceEnd },
+          perfectWeekDuration: { n: perfect.duration, first: perfect.firstDurationEnd, last: perfect.lastDurationEnd },
+          perfectWeekCount: { n: perfect.count, first: perfect.firstCountEnd, last: perfect.lastCountEnd },
+          streakBest: { n: 0, first: '', last: '' },
+          ringsClosed: { n: 0, first: '', last: '' },
+          totalDistanceKm: { n: 0, first: '', last: '' },
+          totalDurationHour: { n: 0, first: '', last: '' },
+          achieved: { n: 0, first: '', last: '' },
+          typeDistanceKm: { n: 0, first: '', last: '' },
+          typeDurationHour: { n: 0, first: '', last: '' },
+          typeCount: { n: 0, first: '', last: '' },
         };
         const v = map[def.metric];
-        markRepeatable(def.key, v.n, v.first);
+        markRepeatable(def.key, v.n, v.first, v.last);
         continue; // 次数与日期都已写好，跳过下方统一赋值
       }
       case 'milestone':

@@ -94,7 +94,12 @@ test('EPC1 月历：整月每天一项；有快照用快照，今天实时聚合
   assert.equal(cal.month, month);
   assert.ok(cal.days.length >= 28, `整月天数，实际 ${cal.days.length}`);
 
-  const y = cal.days.find((d) => d.date === bjDateStr(yest));
+  // 昨天快照：**跨月**时（今天恰好是 1 号）昨天属于上个月，本月月历里必然找不到。
+  // 所以按「昨天所属月份」再查一次，而不是在今天的月历里找（2026-12-01 实测踩到）。
+  const yestMonth = monthOf(yest);
+  const calYest = yestMonth === month ? cal : await listPlanCalendar(userId, yestMonth);
+  const y = calYest.days.find((d) => d.date === bjDateStr(yest));
+  assert.ok(y, `昨天 ${bjDateStr(yest)} 应出现在 ${yestMonth} 的月历里`);
   assert.equal(y!.source, 'snapshot');
   assert.equal(y!.allAchieved, true, '快照里昨天三项达成');
 

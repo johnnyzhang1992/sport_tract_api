@@ -1198,22 +1198,36 @@ export async function getPlanSummary(userId: string): Promise<PlanSummaryResult>
    *   - 已解锁但名次缺失（缓存未就绪等）时只显示年月，不显示「第 0 位」
    *   - 未解锁且全站 0 人获得 → 空串（前端整行不渲染）
    */
-  const earnedTextOf = (earnDateText: string, rank: number, rankTotal: number): EarnInfo => {
+  const earnedTextOf = (
+    earnDateText: string,
+    rank: number,
+    rankTotal: number,
+    earn?: { earnedCount: number; lastEarnDate: string },
+  ): EarnInfo => {
     if (!earnDateText) {
       // 未解锁：只报全站已获得人数（单独一句）
       return {
         earnedText: '',
         rankText: '',
         totalText: rankTotal > 0 ? `${rankTotal} 位迹路者获得` : '',
+        repeatText: '',
       };
     }
     // 已解锁拆成两句：
     //   第一句 `2026年9月 · 第 2 位获得此徽章的迹路者`
     //   第二句 `6 位迹路者获得`（全站总人数）
+    //
+    // 可重复徽章（完美周 4 座）再加第三句 `共获得 4 次 · 最近 2026年10月`：
+    // 卡面已经写了「获得 4 次」，详情里只给首次年月会让用户觉得对不上（2026-11-30 补）。
+    const count = earn ? earn.earnedCount : 1;
+    const lastDate = (earn && earn.lastEarnDate) || earnDateText;
+    const repeatText =
+      count > 1 ? `共获得 ${count} 次 · 最近 ${formatYearMonth(lastDate)}` : '';
     return {
       earnedText: formatYearMonth(earnDateText),
       rankText: rank > 0 ? `第 ${rank} 位获得此徽章的迹路者` : '',
       totalText: rankTotal > 0 ? `${rankTotal} 位迹路者获得` : '',
+      repeatText,
     };
   };
 
@@ -1275,7 +1289,12 @@ export async function getPlanSummary(userId: string): Promise<PlanSummaryResult>
           // 与它的真实规则（单周期达到 200% 一次即可）完全不符。
           detailText: m.unlocked ? '' : milestoneProgressText(m),
           detailLines: [],
-          ...earnedTextOf((earns[m.key] && earns[m.key].earnDate) || '', rankOf(m.key).rank, rankOf(m.key).total),
+          ...earnedTextOf(
+            (earns[m.key] && earns[m.key].earnDate) || '',
+            rankOf(m.key).rank,
+            rankOf(m.key).total,
+            earns[m.key],
+          ),
         };
       },
     ),
@@ -1326,7 +1345,7 @@ export async function getPlanSummary(userId: string): Promise<PlanSummaryResult>
         group: def.group,
         detailText: renderDetail(def, cur, extra.valueText || ''),
         detailLines: detailLinesOf(def, { key: def.key, cur }),
-        ...earnedTextOf((earn && earn.earnDate) || '', rankOf(def.key).rank, rankOf(def.key).total),
+        ...earnedTextOf((earn && earn.earnDate) || '', rankOf(def.key).rank, rankOf(def.key).total, earn),
         ...extra,
       };
     }),
@@ -1376,6 +1395,11 @@ export interface EarnInfo {
   rankText: string;
   /** 总人数段（如 `6 位迹路者获得`）：已解锁=全站总人数；未解锁=已获得人数；无人获得为空串 */
   totalText: string;
+  /**
+   * 可重复徽章（完美周 4 座）专属一行：`共获得 4 次 · 最近 2026年10月`。
+   * 一次性徽章为空串（前端不渲染这行）。
+   */
+  repeatText: string;
 }
 
 export interface PlanTrophy {

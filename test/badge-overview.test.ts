@@ -559,3 +559,39 @@ test('BO17 年度报告返回徽章明细：列出区间内解锁的徽章，按
   const dates = rep.badges.unlockedList.map((b) => b.earnDateText);
   assert.deepEqual(dates, [...dates].sort().reverse(), '应按解锁日期倒序');
 });
+
+test('BO18 可重复徽章：完美周返回 repeatText（共 N 次 · 最近 X），一次性徽章为空', async () => {
+  const { computeBadgeEarns } = await import('../src/services/badge-earn.js');
+  // 造两组合格自然周：2026-03-02 起一周、2026-10-05 起一周（都用 daily 快照铺满 7 天）
+  const mkWeek = (monday: string, allAchieved = true) =>
+    Array.from({ length: 7 }, (_, i) => {
+      // 注意用数字毫秒：new Date(x) + 8h 是字符串拼接，不是时间加法（写错过一次）
+      const ms = Date.parse(`${monday}T00:00:00+08:00`) + i * DAY;
+      const key = new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+      return {
+        period: 'daily' as const,
+        periodKey: key,
+        windowEnd: ms,
+        allAchieved,
+        targets: { distanceM: 1000, durationMin: 10, count: 1 },
+        progress: { distanceM: 1200, durationSec: 900, count: 1 },
+      };
+    });
+  const dailyRows = [...mkWeek('2026-03-02'), ...mkWeek('2026-10-05')];
+  const earns = computeBadgeEarns({
+    days: [],
+    typeDays: {}, // 必填（2026-11-17 从可选改必填，漏传会编译失败）
+    dailyRows: dailyRows as never,
+    periodRows: [],
+  });
+
+  const pw = earns['perfect-week-all'];
+  assert.ok(pw, '完美周·全能应有获得记录');
+  assert.equal(pw.earnedCount, 2, '两个合格周 → 2 次');
+  assert.equal(pw.earnDate, '2026-03-08', '首次 = 第一周的周日');
+  assert.equal(pw.lastEarnDate, '2026-10-11', '最近一次 = 第二周的周日');
+
+  // 一次性徽章：lastEarnDate 恒等于 earnDate
+  const oneShot = Object.entries(earns).find(([k, v]) => !k.startsWith('perfect') && v.earnedCount === 1);
+  if (oneShot) assert.equal(oneShot[1].lastEarnDate, oneShot[1].earnDate, '一次性徽章最近一次=首次');
+});
