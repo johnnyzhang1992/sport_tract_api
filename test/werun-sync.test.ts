@@ -6,6 +6,7 @@ import { buildApp } from '../src/app.js';
 import { UserModel } from '../src/models/user.model.js';
 import { WerunDayModel } from '../src/models/werun-day.model.js';
 import { config } from '../src/config/index.js';
+import { assertIsolatedDb } from './support/guard-destructive.js';
 
 let app: FastifyInstance;
 let tokenA = '';
@@ -40,6 +41,9 @@ function sync(body: Record<string, unknown>, withToken = tokenA) {
 }
 
 before(async () => {
+  // 本文件会 `WerunDayModel.deleteMany({})` 清空全表：必须先确认在隔离库上，
+  // 否则直连 dev 库时会把真实步数清掉（2026-11-30 踩过）
+  assertIsolatedDb('test/werun-sync.test.ts');
   app = await buildApp({ logger: false });
   await app.ready();
 

@@ -9,6 +9,7 @@ import { LoginLogModel } from '../src/models/login-log.model.js';
 // 冻结「今天」（2026-06-17 周三/月中）：这些断言依赖东八区自然日/周/月边界，
 // 用真实时钟会在每月 1 号、每周一、年初切到别的分支（2026-11-30、12-01 连踩两次）。
 import { freezeToday, advanceClock } from './support/freeze-today.js';
+import { assertIsolatedDb } from './support/guard-destructive.js';
 freezeToday();
 
 let app: FastifyInstance;
@@ -55,6 +56,9 @@ async function addDays(openid: string, entries: { date: string; step: number }[]
 }
 
 before(async () => {
+  // 本文件会 `WerunDayModel.deleteMany({})` 清空全表：必须先确认在隔离库上，
+  // 否则直连 dev 库时会把真实步数清掉（2026-11-30 踩过）
+  assertIsolatedDb('test/werun-board.test.ts');
   app = await buildApp({ logger: false });
   await app.ready();
 
